@@ -21,7 +21,8 @@ datas += collect_data_files('mlx_whisper')          # tokenizer vocabularies, me
 hiddenimports += ['ui', 'WebKit', 'PyObjCTools.AppHelper', 'ApplicationServices',
                   'macos', 'notes', 'settings', 'system', 'speed', 'arabic', 'voicetest', 'models', 'mlx_engine', 'i18n',
                   'mlx_whisper', 'mlx_whisper.transcribe', 'mlx_whisper.audio', 'mlx_whisper.decoding',
-                  'mlx_whisper.load_models', 'mlx_whisper.tokenizer', 'mlx_whisper.whisper', 'huggingface_hub', 'certifi']
+                  'mlx_whisper.load_models', 'mlx_whisper.tokenizer', 'mlx_whisper.whisper', 'huggingface_hub', 'certifi',
+                  'learn', 'edits', 'cloud_engine', 'meeting', 'ScreenCaptureKit', 'CoreMedia', 'dispatch']
 
 # Word timestamps (numba, SciPy) and model conversion (PyTorch) aren't used: keep them out.
 a = Analysis(['dictation.py'], datas=datas, binaries=binaries, hiddenimports=hiddenimports, noarchive=False,
@@ -40,7 +41,8 @@ app = BUNDLE(
         'CFBundleName': 'Kalam',
         'CFBundleDisplayName': 'Kalam',
         'LSUIElement': True,   # menu-bar only; Settings → Show app in Dock adds the icon at runtime
-        'NSMicrophoneUsageDescription': 'Kalam records your voice while you hold Right Option.',
+        'NSMicrophoneUsageDescription': 'Kalam records your voice while you hold Right Option, and during meeting notes.',
+        'NSAudioCaptureUsageDescription': 'Kalam records the call sound during meeting notes, so the other people are in the transcript.',
         'NSAppleEventsUsageDescription': 'Kalam pauses Music or Spotify while you dictate, and can mute your sound.',
         'NSHighResolutionCapable': True,
     },

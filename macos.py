@@ -8,6 +8,8 @@ import plistlib
 import subprocess
 import threading
 
+import numpy as np
+
 import system
 
 # ─── Launch at login and Dock ─────────────────────────────────────────────────
@@ -116,3 +118,126 @@ class AudioDucker:
         if self._paused:
             _osascript(system.resume_media_script(self._paused))
             self._paused = []
+
+
+# ─── Call sound (ScreenCaptureKit) ─────────────────────────────────────────────
+
+
+_OutputClass = None
+
+
+def _output_class():
+    """Defined lazily: ScreenCaptureKit is only imported when the Notetaker starts."""
+    global _OutputClass
+    if _OutputClass is None:
+        import objc
+        import ScreenCaptureKit  # noqa: F401  (registers the SCStreamOutput protocol)
+        from Foundation import NSObject
+
+        class SystemAudioOutput(NSObject, protocols=[objc.protocolNamed("SCStreamOutput")]):
+            def initWithCallback_(self, cb):
+                self = objc.super(SystemAudioOutput, self).init()
+                if self is None:
+                    return None
+                self.cb = cb
+                from meeting import SystemAudioConverter
+                self.converter = SystemAudioConverter()
+                return self
+
+            def stream_didOutputSampleBuffer_ofType_(self, _stream, sbuf, kind):
+                if kind != 1:                        # SCStreamOutputTypeAudio (screen frames are ignored)
+                    return
+                try:
+                    import CoreMedia
+                    block = CoreMedia.CMSampleBufferGetDataBuffer(sbuf)
+                    if block is None:
+                        return
+                    n = CoreMedia.CMBlockBufferGetDataLength(block)
+                    frames = CoreMedia.CMSampleBufferGetNumSamples(sbuf)
+                    status, data = CoreMedia.CMBlockBufferCopyDataBytes(block, 0, n, None)
+                    if status == 0 and data:
+                        mono = self.converter.convert(np.frombuffer(bytes(data), dtype=np.float32), frames)
+                        if len(mono):
+                            self.cb(mono)
+                except Exception as e:
+                    if not getattr(self, "logged", False):
+                        self.logged = True
+                        print(f"System audio buffer error: {e}", flush=True)
+
+        _OutputClass = SystemAudioOutput
+    return _OutputClass
+
+
+SYSTEM_AUDIO_FAILED = ("Only your microphone is being transcribed: macOS didn't start recording the call's sound. "
+                       "Try quitting and reopening Kalam, and check it's allowed in System Settings → "
+                       "Privacy & Security → Screen & System Audio Recording.")
+
+
+def _capture_queue():
+    """A serial queue for audio buffers (keeps them off the main thread)."""
+    try:
+        import dispatch
+        return dispatch.dispatch_queue_create(b"kalam.system-audio", None)
+    except Exception:
+        return None
+
+
+class SystemAudioCapture:
+    """Captures what the Mac plays (the other people on the call), delivered as 16 kHz mono float32.
+    The stream uses ScreenCaptureKit's default 48 kHz stereo (asking it for 16 kHz mono
+    failed on some Macs with error -3818); SystemAudioConverter does the conversion.
+    Needs Screen & System Audio Recording permission; macOS asks on first use."""
+
+    def __init__(self, on_samples, on_error):
+        self.on_samples, self.on_error = on_samples, on_error
+        self._stream = None
+        self._stopped = False
+
+    def start(self):
+        import ScreenCaptureKit as SCK
+        import CoreMedia
+        out_cls = _output_class()
+
+        def got_content(content, error):
+            if self._stopped:
+                return
+            if error is not None or content is None or not content.displays():
+                self.on_error("Other participants aren't being recorded: allow Kalam in System Settings → "
+                              "Privacy & Security → Screen & System Audio Recording.")
+                return
+            try:
+                flt = SCK.SCContentFilter.alloc().initWithDisplay_excludingWindows_(content.displays()[0], [])
+                cfg = SCK.SCStreamConfiguration.alloc().init()
+                cfg.setCapturesAudio_(True)
+                cfg.setExcludesCurrentProcessAudio_(True)
+                cfg.setSampleRate_(48000)
+                cfg.setChannelCount_(2)
+                cfg.setWidth_(128)                    # we only want audio: keep video small and slow
+                cfg.setHeight_(128)
+                cfg.setMinimumFrameInterval_(CoreMedia.CMTimeMake(1, 1))
+                self._output = out_cls.alloc().initWithCallback_(self.on_samples)
+                stream = SCK.SCStream.alloc().initWithFilter_configuration_delegate_(flt, cfg, None)
+                queue = _capture_queue()
+                for kind in (0, 1):                   # screen output too, so frames aren't reported as dropped
+                    ok, err = stream.addStreamOutput_type_sampleHandlerQueue_error_(self._output, kind, queue, None)
+                    if not ok:
+                        raise RuntimeError(str(err))
+
+                def started(err):
+                    if err is not None:
+                        print(f"System audio capture failed: {err}", flush=True)
+                        self.on_error(SYSTEM_AUDIO_FAILED)
+                stream.startCaptureWithCompletionHandler_(started)
+                self._stream = stream
+            except Exception as e:
+                print(f"System audio capture failed: {e}", flush=True)
+                self.on_error(SYSTEM_AUDIO_FAILED)
+
+        SCK.SCShareableContent.getShareableContentWithCompletionHandler_(got_content)
+
+    def stop(self):
+        self._stopped = True
+        if self._stream is not None:
+            self._stream.stopCaptureWithCompletionHandler_(None)
+            self._stream = None
+

@@ -299,6 +299,14 @@
   body.notepad #pad { display: block; padding: 40px 22px 24px; }
   body.notepad .editor { padding: 0; overflow: visible; }
 
+  .trans { margin-top: 14px; max-height: 46vh; overflow-y: auto; }
+  .trans:empty { display: none; }
+  .tr-head { font-size: 12px; font-weight: 600; opacity: .6; margin: 6px 0 8px; text-transform: uppercase; letter-spacing: .04em; }
+  .tr-line { display: flex; gap: 10px; align-items: baseline; padding: 4px 0; font-size: 13.5px; line-height: 1.5; }
+  .tr-t { opacity: .45; font-variant-numeric: tabular-nums; flex: none; font-size: 12px; }
+  .tr-who { flex: none; font-size: 12px; font-weight: 600; opacity: .7; min-width: 38px; }
+  .tr-line.me .tr-who { opacity: 1; }
+  .tr-x { flex: 1; unicode-bidi: plaintext; }
 </style>
 </head>
 <body>
@@ -380,6 +388,7 @@
         <div class="set"><div class="lbl"><b data-i18n="set.key">Dictation key</b><span id="keyNote" data-i18n="set.key.d">Hold this key while you talk. You can pick any key.</span></div><select id="keySel" aria-label="Dictation key" data-i18n-aria="set.key"></select></div>
         <div class="set"><div class="lbl"><b data-i18n="set.lang">Language</b><span data-i18n="set.lang.d">Pick the language you speak and text appears faster. "Arabic or English" works out which one each time, which takes a little longer.</span></div><select data-set="dictation_language"></select></div>
         <div class="set"><div class="lbl"><b data-i18n="set.model">Speech model</b><span id="modelNote"></span><div class="bar" id="modelBar" hidden><i></i></div></div><select data-set="speech_model"></select></div>
+        <div class="set" id="cloudRow" hidden><div class="lbl"><b data-i18n="set.cloudKey">Groq key</b><span id="cloudNote"></span></div><form id="cloudForm" style="display:flex;gap:8px"><input id="cloudKey" type="password" autocomplete="off" placeholder="gsk_…" style="width:180px"><button class="btn" data-i18n="common.save">Save</button></form></div>
       </div>
       <h2 data-i18n="h.app">App settings</h2>
       <div class="card">
@@ -523,6 +532,7 @@
         <input class="ttl" placeholder="${t('notes.untitled')}" maxlength="300">
         <div class="meta-line"></div>
         <textarea class="body" placeholder="${esc(t('notes.bodyPh', { key: KEY() }))}"></textarea>
+        <div class="trans"></div>
         <div class="tools">
           <button class="ib" data-act="copy" title="${t('notes.copyMd')}">${I.copy}</button>
           <button class="ib" data-act="export" title="${t('notes.export')}">${I.export}</button>
@@ -542,7 +552,25 @@
       if (document.activeElement !== body && !(pending[note.id] || {}).body && body.value !== note.body) {
         body.value = note.body; autosize(body); }
     }
-    root.querySelector('.meta-line').textContent = when(note.created);
+    root.querySelector('.meta-line').textContent = when(note.created) +
+      (note.recording ? ' · ' + t('meeting.live') : '');
+    renderTranscript(root.querySelector('.trans'), note);
+  }
+
+  const clock = s => { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+    return (h ? h + ':' + String(m).padStart(2, '0') : String(m).padStart(2, '0')) + ':' + String(x).padStart(2, '0'); };
+  function renderTranscript(box, note) {
+    const lines = note.transcript || [];
+    const key = lines.length + ':' + (note.recording ? 1 : 0);
+    if (box.dataset.key === key) return;
+    box.dataset.key = key;
+    if (!lines.length) { box.innerHTML = note.recording ? `<div class="tr-head">${t('meeting.listening')}</div>` : ''; return; }
+    const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    box.innerHTML = `<div class="tr-head">${t('meeting.transcript')}</div>` + lines.map(l =>
+      `<div class="tr-line${l.who === 'Me' ? ' me' : ''}"><span class="tr-t">${clock(l.t)}</span>` +
+      (l.who ? `<span class="tr-who">${esc(l.who === 'Me' ? t('meeting.me') : t('meeting.them'))}</span>` : '') +
+      `<span class="tr-x" dir="auto">${esc(l.text)}</span></div>`).join('');
+    if (atEnd) box.scrollTop = box.scrollHeight;
   }
 
   // In-page confirmation: the app's web view can't show confirm() dialogs (they return false).
@@ -631,9 +659,15 @@
     } else if (m.loading) note.textContent = t('model.loading');
     else if (m.error && !m.ready) note.innerHTML = `${esc(t('model.failed', { error: m.error }))} <a href="#" id="modelRetry">${t('model.retry')}</a>`;
     else if (m.choice === 'extensive') note.textContent = t('model.extensive');
+    else if (m.choice === 'cloud') note.textContent = t('model.cloud');
     else note.textContent = t('model.small');
+    $('cloudRow').hidden = m.choice !== 'cloud';
+    $('cloudNote').textContent = S.cloud_error ? t('cloud.error', { error: S.cloud_error })
+      : S.cloud_key ? t('cloud.keySet') : t('cloud.noKey');
     const r = $('modelRetry'); if (r) r.onclick = e => { e.preventDefault(); post({ type: 'retryModel' }); };
   }
+  $('cloudForm').onsubmit = e => { e.preventDefault(); const v = $('cloudKey').value.trim();
+    post({ type: 'saveCloudKey', key: v }); $('cloudKey').value = ''; };
   document.querySelectorAll('[data-set]').forEach(el => el.onchange = () => {
     const k = el.dataset.set;
     const v = el.tagName !== 'SELECT' ? el.checked : typeof S.settings[k] === 'number' ? parseInt(el.value, 10) : el.value;

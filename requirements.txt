@@ -11,5 +11,8 @@ pyinstaller
 pynput
 pyobjc-framework-Quartz
 pyobjc-framework-WebKit
+pyobjc-framework-ScreenCaptureKit
+pyobjc-framework-CoreMedia
+pyobjc-framework-libdispatch
 rumps
 sounddevice

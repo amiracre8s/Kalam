@@ -87,6 +87,7 @@ MODEL_SIZE   = "small"              # small = much better accuracy than base
 LANGUAGE     = None                 # None = auto-detect (supports 100+ languages)
 MIN_DURATION = 0.3
 COMPUTE_TYPE = "int8"
+KEEP_WARM_EVERY = 30             # seconds between idle touches of the model
 RESTORE_AFTER = 2.0              # seconds before the old clipboard comes back
 AFTER_PASTE = None               # set by the app: start watching for corrections
 TYPING_DELAY = 0.03               # transcription already takes longer than the key release
@@ -326,13 +327,16 @@ class DictationCore:
         Returns True on success."""
         self.on_status_change(ICON_LOADING, "Loading model… (first run may take a minute)")
         try:
-            if engine == "mlx":
+            if engine == "cloud":
+                import cloud_engine
+                model = cloud_engine.CloudWhisper(path)
+            elif engine == "mlx":
                 import mlx_engine
                 need_arabic = self.language() != "en"
                 parts = list(path) if isinstance(path, (tuple, list)) else [path]
                 if not need_arabic:
                     parts = parts[:1]
-                mlx_engine.keep_resident(sum(mlx_engine.weights_size(p) for p in parts) + 512 * 2**20)
+                mlx_engine.keep_resident(sum(mlx_engine.weights_size(p) for p in parts) + 1024 * 2**20)
                 model = (mlx_engine.RoutedWhisper(*path, need_arabic=need_arabic)
                          if isinstance(path, (tuple, list)) else mlx_engine.MlxWhisper(path))
             else:
@@ -354,6 +358,8 @@ class DictationCore:
     def _language_for(self, audio):
         """The Language setting, or Arabic/English chosen from the audio (model_lock held)."""
         lang = self.language()
+        if lang is None and getattr(self.model, "auto_language", False):
+            return None                # the engine tells Arabic from English itself
         if lang is None:
             try:
                 _, _, probs = self.model.detect_language(audio, vad_filter=True)
@@ -386,6 +392,24 @@ class DictationCore:
                         print(f"model woke up in {time.time() - t:.1f}s", flush=True)
                 except Exception as e:
                     print(f"wake model: {e}", flush=True)
+
+    def keep_warm(self):
+        """Idle: read the weights once so macOS never treats them as unused and swaps them
+        out (about 20 ms of GPU work). Skipped while recording or transcribing."""
+        if hasattr(self.model, "idle"):
+            self.model.idle()          # Cloud: unload the offline backup when unused
+        if self.recording or not hasattr(self.model, "touch"):
+            return
+        if self.model_lock.acquire(blocking=False):
+            try:
+                t = time.time()
+                self.model.touch()
+                if time.time() - t > 0.5:
+                    print(f"{time.strftime('%H:%M:%S')} kept warm: weights came back in {time.time() - t:.1f}s", flush=True)
+            except Exception as e:
+                print(f"keep warm: {e}", flush=True)
+            finally:
+                self.model_lock.release()
 
     def set_arabic(self, need):
         """Language setting changed: load or drop the Arabic dialect model."""
@@ -441,7 +465,13 @@ class DictationCore:
                 vad_parameters=dict(min_silence_duration_ms=300),
                 **DECODE,
             )
-            return " ".join(s.text for s in segments).strip()
+            text = " ".join(s.text for s in segments).strip()
+            try:
+                import mlx.core as mx
+                mx.clear_cache()           # give back scratch memory so only the weights stay
+            except Exception:
+                pass
+            return text
 
     def _transcribe(self, audio):
         self._secs = len(audio) / SAMPLE_RATE
@@ -573,11 +603,14 @@ if HAS_RUMPS:
             # Items keep their English names as menu keys; _apply_language sets what's shown.
             self._open_item = rumps.MenuItem("Open Kalam", callback=lambda _: self._open_window())
             self._new_item = rumps.MenuItem("New Note", callback=lambda _: self._new_note())
+            self._meet_item = rumps.MenuItem("Start Meeting Notes", callback=lambda _: self._toggle_meeting())
+            self._meeting = None
             self._copy_item = rumps.MenuItem("Copy Last Transcription", callback=lambda _: self._copy_last())
             self._quit_item = rumps.MenuItem("Quit", callback=lambda _: self._quit())
             self.menu = [
                 self._open_item,
                 self._new_item,
+                self._meet_item,
                 self._copy_item,
                 None,
                 self._status,
@@ -604,6 +637,7 @@ if HAS_RUMPS:
 
             import edits
             self._to_learn = []
+            self._cloud_key_set = None
             self.watcher = edits.EditWatcher(self.core.learner, self._ask_to_learn)
             global AFTER_PASTE
             AFTER_PASTE = self.watcher.watch
@@ -682,6 +716,7 @@ if HAS_RUMPS:
             """Menu bar menu in the chosen language (the window follows the same setting)."""
             self._open_item.title = self._t("app.open")
             self._new_item.title = self._t("app.newNote")
+            self._meet_item.title = self._t(self._meeting_label())
             self._copy_item.title = self._t("app.copyLast")
             self._quit_item.title = self._t("app.quit")
             if self._ax_item is not None:
@@ -807,6 +842,116 @@ if HAS_RUMPS:
             note = self.notes.create("")
             self._open_window(page="notes", note_id=note["id"])
 
+        # ── Meeting notes ──
+
+        def _meeting_label(self):
+            m = getattr(self, "_meeting", None)
+            return "app.meetingStart" if m is None else ("app.meetingFinishing" if m.get("stopping") else "app.meetingStop")
+
+        def _toggle_meeting(self):
+            m = self._meeting
+            if m is None:
+                self._start_meeting()
+            elif not m.get("stopping"):
+                self._stop_meeting()
+
+        def _start_meeting(self):
+            import meeting
+            import cloud_engine
+            key = cloud_engine.get_key()
+            date = time.strftime("%d %b %H:%M")
+            note = self.notes.create(self._t("meeting.title", date=date), meeting=True)
+            nid = note["id"]
+            self.notes.set_recording(nid, True)
+            prompt = ", ".join(learn.prompt_words(self.core.dictionary))[-400:]
+
+            def on_line(line):
+                self.notes.append_transcript(nid, line["t"], line["text"], line.get("who", ""))
+                ui.on_main(self._refresh_windows)
+
+            def on_done(summary):
+                sess = self._meeting["session"] if self._meeting else None
+                if sess is not None:
+                    self.notes.set_transcript(nid, sess.lines)
+                    self.notes.set_recording(nid, False, sess.elapsed())
+                if summary:
+                    cur = (self.notes.get(nid) or {}).get("body", "").strip()
+                    self.notes.update(nid, body=summary + ("\n\n" + cur if cur else ""))
+                ui.on_main(self._meeting_finished, nid, bool(summary))
+
+            sess = meeting.MeetingSession(
+                transcribe=lambda audio, p: self._meeting_transcribe(audio, p, key),
+                on_line=on_line, on_done=on_done,
+                summarizer=meeting.Summarizer(key) if key else None,
+                fix=self.core.learner.apply, prompt=prompt, open_mic=_best_input_device)
+            cap = macos.SystemAudioCapture(lambda s: sess.push("Them", s), self._meeting_capture_error)
+            self._meeting = {"session": sess, "capture": cap, "note": nid, "stopping": False}
+            sess.start()
+            try:
+                cap.start()
+            except Exception as e:
+                self._meeting_capture_error(str(e))
+            self._meet_item.title = self._t(self._meeting_label())
+            self._open_window(page="notes", note_id=nid)
+
+        def _meeting_capture_error(self, msg):
+            print(f"meeting call sound: {msg}", flush=True)
+            ui.on_main(lambda: self._show_toast(self._t("meeting.callSound"), msg, [], timeout=15, sound=False))
+
+        def _meeting_transcribe(self, audio, prompt, key):
+            """One 15–30 s piece: Groq's full large-v3 (best for Arabic), else the offline backup."""
+            import cloud_engine
+            import meeting
+            from mlx_engine import speech_only
+            audio = speech_only(audio, 500)
+            if len(audio) < SAMPLE_RATE // 3:
+                return ""
+            if key:
+                for attempt in range(3):
+                    try:
+                        segs = cloud_engine.groq_transcribe(audio, key, None, prompt or None, timeout=30,
+                                                            model=meeting.TRANSCRIBE_MODEL, segments=True)
+                        return meeting.clean_segments(segs)
+                    except Exception as e:
+                        code = getattr(e, "code", None)
+                        print(f"meeting piece on Groq failed ({e})", flush=True)
+                        if code == 429:
+                            time.sleep(min(float(e.headers.get("retry-after") or 10), 30))
+                            continue
+                        break
+            with self.core.model_lock:
+                model = self.core.model
+                if model is None:
+                    return ""
+                if hasattr(model, "_backup_transcribe"):
+                    segments, _ = model._backup_transcribe(audio, None, prompt)
+                else:
+                    segments, _ = model.transcribe(audio, language=self.core._language_for(audio),
+                                                   initial_prompt=prompt, vad_filter=False)
+                text = " ".join(x.text for x in segments).strip()
+                try:
+                    import mlx.core as mx
+                    mx.clear_cache()
+                except Exception:
+                    pass
+                return text
+
+        def _stop_meeting(self):
+            m = self._meeting
+            m["stopping"] = True
+            m["capture"].stop()
+            self._meet_item.title = self._t(self._meeting_label())
+            threading.Thread(target=m["session"].stop, daemon=True, name="meeting-stop").start()
+
+        def _meeting_finished(self, nid, has_summary):
+            self._meeting = None
+            self._meet_item.title = self._t(self._meeting_label())
+            self._refresh_windows()
+            self._show_toast(self._t("meeting.done"),
+                             self._t("meeting.doneBody" if has_summary else "meeting.noSummary"),
+                             [(self._t("meeting.open"), lambda: ui.on_main(lambda: self._open_window(page="notes", note_id=nid)))],
+                             timeout=30)
+
         # ── Toasts ──
 
         def _show_toast(self, title, body, buttons, timeout=20, sound=True):
@@ -828,6 +973,8 @@ if HAS_RUMPS:
         def _tick(self, _=None):
             self._ticks += 1
             now = time.time()
+            if self._ticks % KEEP_WARM_EVERY == 0:
+                threading.Thread(target=self.core.keep_warm, daemon=True).start()
             if self.models.downloading and self._ticks % 2 == 0:
                 self._refresh_windows()                    # download progress in Settings
             if self.phrase_rec.active and now - self.phrase_rec.started > 30:
@@ -859,6 +1006,8 @@ if HAS_RUMPS:
             """Use the model picked in Settings. One that isn't downloaded yet is fetched in the
             background while the current (or built-in) model keeps working."""
             choice = self.settings["speech_model"]
+            if choice == "cloud" and not self.models._part_ready("lite"):
+                self.models.download("lite", lambda ok: ui.on_main(self._refresh_windows))   # offline backup
             if self.models.ready(choice):
                 self._start_model_load(choice)
                 return
@@ -911,6 +1060,11 @@ if HAS_RUMPS:
             st["options"]["dictation_key"] = [(k, system.key_label(k, lang)) for k in keys]
             st["key_label"] = self._key_label()
             st["fixes"] = dict(self.core.learner.fixes)
+            if self._cloud_key_set is None:
+                import cloud_engine
+                self._cloud_key_set = bool(cloud_engine.get_key())
+            st["cloud_key"] = self._cloud_key_set
+            st["cloud_error"] = getattr(self.core.model, "last_error", None)
             st["notes"] = self.notes.summaries()
             st["note"] = self.notes.get(bridge.note_id) if bridge.note_id else None
             st["model"] = self._model_state()
@@ -937,6 +1091,12 @@ if HAS_RUMPS:
             kind = msg.get("type")
             if kind == "saveDictionary":
                 self.store.save_dictionary([str(w) for w in msg.get("words", [])])
+            elif kind == "saveCloudKey":
+                import cloud_engine
+                cloud_engine.set_key(str(msg.get("key", "")))
+                self._cloud_key_set = bool(cloud_engine.get_key())
+                if hasattr(self.core.model, "reload_key"):
+                    self.core.model.reload_key()
             elif kind == "saveFixes":
                 self.core.learner.save_fixes(dict(msg.get("fixes", {})))
             elif kind == "saveSnippets":

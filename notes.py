@@ -90,7 +90,7 @@ class NotesStore:
             self._save(note)
             return True
 
-    def append_transcript(self, note_id, start, text):
+    def append_transcript(self, note_id, start, text, who=""):
         """Add one transcribed chunk; start is seconds from the start of the recording."""
         text = text.strip()
         if not text:
@@ -99,7 +99,21 @@ class NotesStore:
             note = self._notes.get(note_id)
             if note is None:
                 return False
-            note["transcript"].append({"t": round(float(start), 1), "text": text})
+            line = {"t": round(float(start), 1), "text": text}
+            if who:
+                line["who"] = who
+            note["transcript"].append(line)
+            note["transcript"].sort(key=lambda l: l["t"])
+            note["updated"] = time.time()
+            self._save(note)
+            return True
+
+    def set_transcript(self, note_id, lines):
+        with self._lock:
+            note = self._notes.get(note_id)
+            if note is None:
+                return False
+            note["transcript"] = [dict(l) for l in lines]
             note["updated"] = time.time()
             self._save(note)
             return True
@@ -145,5 +159,6 @@ class NotesStore:
             parts += ["", "## Notes", "", note["body"].strip()]
         if note["transcript"]:
             parts += ["", "## Transcript", ""]
-            parts += [f"[{_fmt_clock(s['t'])}] {s['text']}" for s in note["transcript"]]
+            parts += [f"[{_fmt_clock(s['t'])}] " + (f"{s['who']}: " if s.get("who") else "") + s["text"]
+                      for s in note["transcript"]]
         return "\n".join(parts) + "\n"
