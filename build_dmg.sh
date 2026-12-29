@@ -22,6 +22,12 @@ fi
 venv/bin/pip install --upgrade pip --quiet
 venv/bin/pip install -r requirements.txt --quiet
 venv/bin/pip install --no-deps "mlx-whisper==0.4.3" --quiet
+# pip picks the MLX made for this Mac's own macOS, which older Macs can't load: take the macOS 14 one.
+MLX_WHEELS="$(mktemp -d)"
+venv/bin/pip download "mlx==0.32.5" "mlx-metal==0.32.5" --no-deps --only-binary=:all: \
+    --platform macosx_14_0_arm64 -d "$MLX_WHEELS" --quiet
+venv/bin/pip install --no-deps --force-reinstall "$MLX_WHEELS"/*.whl --quiet
+rm -rf "$MLX_WHEELS"
 
 # 2. Built-in speech model (TinyASR, ~95 MB; built once, then kept in tinyasr/)
 echo "→ Preparing the built-in speech model…"

@@ -21,7 +21,7 @@ Private, offline push-to-talk voice-to-text for macOS, in Arabic and English. Ho
 
 ## Install (ready-made app)
 
-Requires a Mac with Apple silicon (M1 or newer) and macOS 13 or newer.
+Requires a Mac with Apple silicon (M1 or newer) and macOS 14 or newer.
 
 1. Download **Kalam.dmg** from https://github.com/amiracre8s/Kalam/releases/latest/download/Kalam.dmg, open it and drag **Kalam** into **Applications**.
 2. Open it. Until the app is notarized, macOS says it can't verify it: go to **System Settings → Privacy & Security** and click **Open Anyway**.

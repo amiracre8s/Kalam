@@ -91,7 +91,7 @@ The whole app (window, menus and messages) can be shown in **English or Arabic**
 ## What you need
 
 - A Mac with **Apple silicon** (M1 or newer). A MacBook Air works well.
-- macOS 13 Ventura or newer.
+- macOS 14 Sonoma or newer.
 - Permissions, asked the first time:
   - **Microphone**, to hear you;
   - **Accessibility**, for the Right Option key and typing into other apps;
