@@ -19,19 +19,19 @@ const base = () => ({
             { ts: now - 60, text: 'وين صرت؟', words: 2, secs: 1 }],
   dictionary: ['Kalam', 'مسقط'], snippets: { 'my email': 'a@b.c', 'sign off': 'Best,' },
   stats: { words: 1234, wpm: 140, streak: 3 },
-  settings: { dictation_language: 'auto', speech_model: 'small', launch_at_login: false, show_bar_always: false,
+  settings: { dictation_language: 'auto', speech_model: 'tiny', launch_at_login: false, show_bar_always: false,
     show_in_dock: false, sounds: true, mute_while_dictating: false, pause_media_while_dictating: false,
     ui_language: 'en', dictation_key: 61 },
   key_label: 'Right ⌥',
   options: { dictation_key: [[61, 'Right ⌥'], [54, 'Right ⌘'], [63, 'Fn 🌐'], [96, 'F5']], ui_language: [['en', 'English'], ['ar', 'العربية']], dictation_language: [['auto', 'Arabic or English (auto)'], ['ar', 'Arabic'], ['en', 'English']],
-    speech_model: [['small', 'Fast · built in'], ['extensive', 'Extensive · 4.9 GB download']] },
+    speech_model: [['tiny', 'Fast · built in'], ['extensive', 'Extensive · 4.9 GB download']] },
   notes: [{ id: 'a1', title: 'Weekly sync', created: now - 900, meeting: true, duration: 754, recording: false, preview: 'Decisions' },
           { id: 'b2', title: 'Groceries', created: now - 86400 * 3, meeting: false, duration: 0, recording: false, preview: 'Milk' }],
   note, goto: null,
-  model: { choice: 'extensive', active: 'Whisper small', error: 'No internet', ready: false },
+  model: { choice: 'extensive', active: 'TinyASR', error: 'No internet', ready: false },
   voicetest: { phrases: [{ id: 'gulf-1', dialect: 'Gulf', text: 'وين صرت؟', secs: 2, recorded: true },
                          { id: 'msa-1', dialect: 'MSA', text: 'شكرا', secs: 0, recorded: false }],
-               results: null, recording: null, rec_started: null, running: null, model: 'Whisper small', language: 'auto' },
+               results: null, recording: null, rec_started: null, running: null, model: 'TinyASR', language: 'auto' },
 });
 
 let fails = 0;
@@ -200,7 +200,7 @@ const check = (name, ok, detail = '') => { if (!ok) fails++; console.log(`${ok ?
     m = await last(p);
     check(`toggle ${key}`, m.type === 'saveSettings' && m.changes[key] === !before, JSON.stringify(m));
   }
-  for (const [key, value, expect] of [['dictation_language', 'ar', 'ar'], ['speech_model', 'small', 'small']]) {
+  for (const [key, value, expect] of [['dictation_language', 'ar', 'ar'], ['speech_model', 'tiny', 'tiny']]) {
     await p.selectOption(`[data-set="${key}"]`, value);
     m = await last(p);
     check(`menu ${key}`, m.type === 'saveSettings' && m.changes[key] === expect, JSON.stringify(m));

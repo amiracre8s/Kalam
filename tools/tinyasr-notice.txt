@@ -1,0 +1,4 @@
+Kalam's built-in speech model is TinyASR by Telegram (https://github.com/dkaraush/tinyasr), Apache License 2.0: see TinyASR-LICENSE.txt.
+Changed for Kalam: the library also reports how sure it is of what it wrote (tinyasr_file_score) and takes the person's words as whole phrases (tinyasr_file_set_phrases).
+Trained primarily on YODAS v3 (ESPnet, CC BY 3.0).
+Voice activity detection: Silero VAD (https://github.com/snakers4/silero-vad), MIT License, Copyright (c) 2020-present Silero Team.

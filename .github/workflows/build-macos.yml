@@ -5,7 +5,7 @@ name: Build macOS app
 # To publish for the website: Actions → Build macOS app → Run workflow, type a version
 # (e.g. v1.0). After the tests pass, Kalam.dmg goes on the Releases page as the latest
 # release, so this link always gives the newest app:
-#   https://github.com/amiraceen/Kalam/releases/latest/download/Kalam.dmg
+#   https://github.com/amiracre8s/Kalam/releases/latest/download/Kalam.dmg
 # (Pushing a tag like v1.1 does the same.)
 on:
   push:
@@ -34,11 +34,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Cache Whisper model
+      - name: Cache the built-in speech model
         uses: actions/cache@v4
         with:
-          path: ~/.cache/huggingface/hub/models--Systran--faster-whisper-small
-          key: whisper-small-v1
+          path: tinyasr
+          key: tinyasr-${{ hashFiles('tools/build_tinyasr.sh', 'tools/tinyasr.patch') }}
 
       - name: Unit tests
         run: python -m pip install --quiet numpy && python -m unittest discover -s tests -v
@@ -80,6 +80,7 @@ jobs:
           grep -q "DOWNLOAD OK" "$LOG"
           grep -q "MLX BUNDLE OK" "$LOG"
           grep -q "WEB ASSETS OK" "$LOG"
+          grep "OUT:" "$LOG" | tail -1 | grep -qi "build machine"
           grep "OUT:" "$LOG" | tail -1
 
       - uses: actions/upload-artifact@v4
@@ -97,8 +98,7 @@ jobs:
         run: |
           say -o /tmp/bench.wav --file-format=WAVE --data-format=LEI16@16000 \
             "Hi team, can we move tomorrow's design review to three thirty and invite Sarah from marketing?"
-          MODEL=$(venv/bin/python -c "from faster_whisper import download_model; print(download_model('small'))")
-          venv/bin/python tools/bench_latency.py /tmp/bench.wav "$MODEL"
+          venv/bin/python tools/bench_latency.py /tmp/bench.wav tiny
           echo "--- Accurate model (large-v3-turbo) on the graphics chip ---"
           venv/bin/python tools/bench_latency.py /tmp/bench.wav mlx
 

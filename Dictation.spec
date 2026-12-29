@@ -7,12 +7,12 @@ for pkg in ('faster_whisper', 'ctranslate2', 'tokenizers', '_sounddevice_data', 
     d, b, h = collect_all(pkg)
     datas += d; binaries += b; hiddenimports += h
 
-# Bundle the Whisper "small" model so the app works offline with no download.
-import glob, os
-_snaps = glob.glob(os.path.expanduser("~/.cache/huggingface/hub/models--Systran--faster-whisper-small/snapshots/*/"))
-assert _snaps, "Run the app once from source (bash run.sh) to download the Whisper small model first."
-MODEL_DIR = _snaps[0]
-datas += [(MODEL_DIR + f, 'model') for f in ('config.json', 'model.bin', 'tokenizer.json', 'vocabulary.txt')]
+# Bundle the built-in speech model (TinyASR) so the app works offline with no download.
+import os
+assert os.path.exists('tinyasr/VERSION'), "Run tools/build_tinyasr.sh first."
+binaries += [('tinyasr/libtinyasr.dylib', 'tinyasr')]
+datas += [('tinyasr/' + f, 'tinyasr') for f in ('ar.tzf', 'en-es-it-pt.tzf', 'tinylid.bin', 'silero_vad.onnx',
+                                                 'TinyASR-LICENSE.txt', 'NOTICE.txt')]
 
 datas += [('menubar/' + f, 'menubar') for f in ('idle.png', 'busy.png', 'recording.png')]
 
@@ -22,7 +22,7 @@ hiddenimports += ['ui', 'WebKit', 'PyObjCTools.AppHelper', 'ApplicationServices'
                   'macos', 'notes', 'settings', 'system', 'speed', 'arabic', 'voicetest', 'models', 'mlx_engine', 'i18n',
                   'mlx_whisper', 'mlx_whisper.transcribe', 'mlx_whisper.audio', 'mlx_whisper.decoding',
                   'mlx_whisper.load_models', 'mlx_whisper.tokenizer', 'mlx_whisper.whisper', 'huggingface_hub', 'certifi',
-                  'learn', 'edits', 'cloud_engine', 'meeting', 'ScreenCaptureKit', 'CoreMedia', 'dispatch']
+                  'learn', 'edits', 'cloud_engine', 'tiny_engine', 'meeting', 'ScreenCaptureKit', 'CoreMedia', 'dispatch']
 
 # Word timestamps (numba, SciPy) and model conversion (PyTorch) aren't used: keep them out.
 a = Analysis(['dictation.py'], datas=datas, binaries=binaries, hiddenimports=hiddenimports, noarchive=False,

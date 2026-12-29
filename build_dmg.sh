@@ -23,9 +23,9 @@ venv/bin/pip install --upgrade pip --quiet
 venv/bin/pip install -r requirements.txt --quiet
 venv/bin/pip install --no-deps "mlx-whisper==0.4.3" --quiet
 
-# 2. Whisper model (bundled so the app works offline; ~460 MB, cached after the first run)
-echo "→ Fetching the Whisper small model…"
-venv/bin/python -c "from faster_whisper import download_model; print(download_model('small'))"
+# 2. Built-in speech model (TinyASR, ~95 MB; built once, then kept in tinyasr/)
+echo "→ Preparing the built-in speech model…"
+bash tools/build_tinyasr.sh
 
 # 3. Build the .app
 echo "→ Building ${APP_NAME}.app…"

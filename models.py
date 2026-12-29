@@ -1,5 +1,5 @@
 """
-Speech models: the built-in Whisper "small" (CPU) and the optional "Extensive" model that
+Speech models: the built-in TinyASR (Arabic and English, on the processor) and the optional "Extensive" model that
 runs on the Mac's graphics chip (MLX). Extensive is two downloads used together: Whisper
 large-v3-turbo, which picks the language and writes English, and a version of it retrained
 on Arabic dialects, which writes Arabic. Downloaded once into the app's data folder, then
@@ -11,24 +11,30 @@ import shutil
 import threading
 
 MODELS = {
-    # choice: (folder / faster-whisper name, label, download size in bytes or 0 if built in, engine)
-    "small": ("small", "Whisper small", 0, "cpu"),
+    # choice: (folder, label, download size in bytes or 0 if built in, engine)
+    "tiny": ("tinyasr", "TinyASR", 0, "tiny"),
     "turbo": ("whisper-large-v3-turbo-mlx", "Whisper large-v3-turbo", 1_620_000_000, "mlx"),
     "dialect": ("whisper-turbo-arabic-dialects-mlx", "Whisper turbo · Arabic dialects", 3_240_000_000, "mlx"),
     "extensive": (None, "Whisper turbo + Arabic dialects", 4_860_000_000, "mlx"),
+    # Small 4-bit turbo: the offline backup for Cloud (about 0.5 GB of memory, only while used).
+    "lite": ("whisper-large-v3-turbo-4bit-mlx", "Whisper turbo 4-bit", 470_000_000, "mlx"),
+    # Groq's hosted Whisper large-v3-turbo; the 4-bit model above is used when offline.
+    "cloud": (None, "Cloud (Groq) + offline backup", 470_000_000, "cloud"),
 }
 # A choice made of other downloads: (language detection + English, Arabic).
-PARTS = {"extensive": ("turbo", "dialect")}
+PARTS = {"extensive": ("turbo", "dialect"), "cloud": ("lite",)}
 # Where each download comes from. "dialect" is a Transformers-format fine-tune on Gulf/Saudi,
 # Egyptian, Levantine and other dialects; the app converts it to MLX after download.
 REPOS = {"turbo": "mlx-community/whisper-large-v3-turbo",
-         "dialect": "oddadmix/whisper-large-v3-turbo-arabic-dialectal"}
+         "dialect": "oddadmix/whisper-large-v3-turbo-arabic-dialectal",
+         "lite": "mlx-community/whisper-large-v3-turbo-4bit"}
 CONVERT = {"dialect"}
 # CPU turbo from an earlier build (too slow) and the full large-v3 that was offered for testing.
 LEGACY_FOLDERS = ("large-v3-turbo", "whisper-large-v3-mlx")
-# Choices from earlier builds, now all part of Extensive.
-LEGACY_CHOICES = {"turbo": "extensive", "large": "extensive", "dialect": "extensive"}
-MODEL_OPTIONS = [("small", "Fast · built in"), ("extensive", "Extensive · 4.9 GB download")]
+# Choices from earlier builds: Whisper small was the built-in model; the rest are part of Extensive.
+LEGACY_CHOICES = {"small": "tiny", "turbo": "extensive", "large": "extensive", "dialect": "extensive"}
+MODEL_OPTIONS = [("cloud", "Cloud · fastest, low memory"), ("tiny", "Fast · built in"),
+                 ("extensive", "Extensive · 4.9 GB download")]
 _DONE = ".complete"
 
 
@@ -54,6 +60,11 @@ def _hf_download(choice, folder):
             mlx_engine.convert_hf(src, folder)
         finally:
             shutil.rmtree(src, ignore_errors=True)       # keep only the converted copy
+    elif choice == "lite":
+        # This repo names its weights model.safetensors; mlx_whisper loads weights.safetensors.
+        from huggingface_hub import snapshot_download
+        snapshot_download(REPOS[choice], local_dir=folder, allow_patterns=["config.json", "model.safetensors"])
+        os.replace(os.path.join(folder, "model.safetensors"), os.path.join(folder, "weights.safetensors"))
     else:
         mlx_engine.download(folder, REPOS[choice])
 
@@ -63,7 +74,7 @@ class ModelStore:
 
     def __init__(self, folder, builtin_path=None, downloader=_hf_download):
         self.folder = folder
-        self.builtin_path = builtin_path      # bundled "small" inside the app, or None (download/cache)
+        self.builtin_path = builtin_path      # folder of the built-in model
         self._download = downloader
         self.downloading = None               # choice being downloaded
         self.error = None
@@ -87,16 +98,20 @@ class ModelStore:
         return MODELS[choice][3]
 
     def dialect_prompt(self, choice):
-        return MODELS[choice][3] == "mlx"
+        return MODELS[choice][3] in ("mlx", "cloud")
 
     def ready(self, choice):
+        if choice == "cloud":
+            return True                       # works right away; the backup downloads on the side
         return all(self._part_ready(p) for p in self._parts(choice))
 
     def path(self, choice):
-        """What to hand to the engine: a folder, a model name faster-whisper can fetch itself,
+        """What to hand to the engine: a folder,
         or for Extensive a (turbo folder, Arabic folder) pair."""
         if MODELS[choice][2] == 0:
-            return self.builtin_path or MODELS[choice][0]
+            return self.builtin_path
+        if choice == "cloud":
+            return self._dir("lite")                  # the offline backup's folder
         if choice in PARTS:
             return tuple(self._dir(p) for p in PARTS[choice])
         return self._dir(choice)

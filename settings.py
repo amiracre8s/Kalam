@@ -20,12 +20,16 @@ DEFAULTS = {
     "dictation_key": DEFAULT_DICTATION_KEY,
     # System → App settings: the language of Kalam's own screens and menus
     "ui_language": "en",
-    # System → Transcribe: built-in "small", or the downloaded "extensive"
-    "speech_model": "small",
+    # System → Transcribe: built-in "tiny", or the downloaded "extensive"
+    "speech_model": "tiny",
     # System → App settings
     "launch_at_login": False,
     "show_bar_always": False,
     "show_in_dock": False,
+    # Off: after pasting, put back what was on the clipboard before. On: leave the transcription there.
+    "keep_on_clipboard": False,
+    # On: after you fix a word by hand, Kalam asks "Learn this word?". Learned fixes apply either way.
+    "show_learn_popup": False,
     # System → Sound
     "sounds": True,
     "mute_while_dictating": False,
@@ -43,7 +47,7 @@ def _normalize(key, value):
     """Coerce bridge values (JS numbers arrive as floats or int subclasses) to plain types."""
     default = DEFAULTS[key]
     if key == "speech_model" and value in LEGACY_CHOICES:
-        return LEGACY_CHOICES[value]           # Accurate / Large / Arabic dialects → Extensive
+        return LEGACY_CHOICES[value]           # Whisper small → built in; Accurate / Large / Arabic dialects → Extensive
     if isinstance(default, bool):
         return bool(value) if isinstance(value, bool) else value
     if isinstance(default, int) and not isinstance(value, bool):

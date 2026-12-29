@@ -4,7 +4,7 @@
 
 Kalam is a private voice-to-text app for the Mac. Hold one key, speak, let go, and your words are typed wherever your cursor is: email, WhatsApp Web, Slack, Notes, Google Docs, a browser, or any app with a text box.
 
-It understands **Arabic and English**, including Gulf and Omani Arabic, Modern Standard Arabic, Egyptian and Levantine. All speech recognition happens **on the Mac itself**. There's no account, no subscription and no cloud, and nothing you say leaves the computer.
+It understands **Arabic and English**, including Gulf and Omani Arabic, Modern Standard Arabic, Egyptian and Levantine. Speech recognition happens **on the Mac itself**. There's no account and no subscription, and nothing you say leaves the computer unless you choose the optional Cloud model or use a Groq key for meeting notes.
 
 *Powered by Amira Hamood.*
 
@@ -55,12 +55,15 @@ You decide what to keep:
 
 Every clear asks you to click twice, so nothing is deleted by accident.
 
-### Two speech models
+### Three speech models
 
 | Model | Best for | Size | Speed (5-second clip) |
 |---|---|---|---|
-| **Fast** (built in) | English and quick notes; works right after install | Included | About 3 to 5 seconds on the processor |
+| **Fast** (built in) | Arabic, including Gulf and Omani, and English; works right after install, with no internet | Included (about 95 MB) | Well under a second on the processor |
 | **Extensive** (optional download) | Arabic dialects, including Gulf and Omani, and mixed Arabic and English | Up to 4.9 GB, downloaded once from Settings, stored as 3.2 GB | Under a second on the Mac's graphics chip |
+| **Cloud** (optional, your own free Groq key) | Any Mac, with almost no memory used | 0.5 GB offline backup | Depends on your internet |
+
+Fast is [TinyASR](https://github.com/dkaraush/tinyasr) by Telegram. On our test recordings (16 clips each) it got 15% of the words wrong in Omani Arabic and 21% in Gulf Arabic, where the model it replaced (Whisper small) got 42% and 46% wrong. English words inside an Arabic sentence usually come out in Arabic letters; adding them in **Your words** often keeps them in English.
 
 Extensive is two models working together. Whisper large-v3-turbo listens first, works out whether you're speaking Arabic or English, and writes English. Arabic goes to a version of it that was retrained on Arabic dialects. It is also told which dialect words to expect (Omani and Gulf forms like *أقولش* and *شحالش*, Egyptian and Levantine), and that English words inside Arabic stay in English letters.
 
@@ -71,7 +74,7 @@ The whole app (window, menus and messages) can be shown in **English or Arabic**
 ### Settings at a glance
 
 - **Speaking language:** Arabic or English (auto), Arabic only, or English only. Picking one language makes text appear faster.
-- **Speech model:** Fast or Extensive.
+- **Speech model:** Fast, Extensive or Cloud.
 - **App language:** English or العربية.
 - **Launch at login**, **show the Kalam bar at all times**, **show the app in the Dock**.
 - **Sounds** when recording starts and stops.
@@ -79,9 +82,10 @@ The whole app (window, menus and messages) can be shown in **English or Arabic**
 
 ## Privacy
 
-- Speech is turned into text **on your Mac**; recordings are never uploaded.
+- With Fast and Extensive, speech is turned into text **on your Mac** and recordings are never uploaded.
+- With **Cloud**, and with meeting notes when a Groq key is saved, your voice is sent to Groq to be written.
 - History, notes, your words, shortcuts and settings are stored only on your Mac, in `~/Library/Application Support/Kalam`.
-- The only time Kalam goes online is when you choose to download the Extensive model.
+- Otherwise Kalam goes online only to download a model you chose.
 - To erase everything: quit Kalam and delete that folder.
 
 ## What you need
@@ -95,15 +99,15 @@ The whole app (window, menus and messages) can be shown in **English or Arabic**
 
 ## Getting started
 
-1. Download **Kalam.dmg** from https://github.com/amiraceen/Kalam/releases/latest/download/Kalam.dmg, open it and drag **Kalam** into **Applications**.
+1. Download **Kalam.dmg** from https://github.com/amiracre8s/Kalam/releases/latest/download/Kalam.dmg, open it and drag **Kalam** into **Applications**.
 2. Open Kalam. If macOS says it can't verify the app, go to **System Settings → Privacy & Security** and click **Open Anyway**.
 3. Allow the **Microphone**, then switch Kalam on under **Privacy & Security → Accessibility**.
 4. Wait for the Kalam icon in the menu bar, then hold **Right Option ⌥** and talk.
-5. Optional, for best Arabic: open **Settings** and choose the **Extensive** speech model.
+5. Arabic and English work right away. Other speech models are in **Settings**.
 
 ## How it's built (for the curious)
 
-- **Speech recognition:** OpenAI's Whisper models running locally, *small* on the processor (faster-whisper) and *large-v3-turbo* on the graphics chip (Apple MLX).
+- **Speech recognition:** Telegram's TinyASR on the processor (Apache-2.0), and OpenAI's Whisper *large-v3-turbo* on the graphics chip (Apple MLX).
 - **Arabic support:**
   - automatic Arabic or English detection that doesn't mistake short dialect phrases for Hebrew or Persian;
   - Arabic punctuation and Western digits;

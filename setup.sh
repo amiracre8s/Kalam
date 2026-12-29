@@ -31,6 +31,8 @@ source venv/bin/activate
 echo "→  Installing dependencies (this may take a minute)…"
 pip install --upgrade pip --quiet
 pip install -r requirements.txt --quiet
+echo "→  Preparing the built-in speech model (needs Rust: https://rustup.rs)…"
+bash tools/build_tinyasr.sh
 
 echo ""
 echo "✓  Setup complete!"
@@ -43,8 +45,7 @@ echo "  2. System Settings > Privacy & Security > Microphone"
 echo "     → Add Terminal (or your terminal app)"
 echo "──────────────────────────────────────────────"
 echo ""
-echo "  First run will download the Whisper model (~145 MB)."
-echo "  After that, everything runs 100% locally — no internet needed."
+echo "  Everything runs 100% locally — no internet needed."
 echo ""
 echo "  Start the app:  bash run.sh"
 echo "  Hotkey:         Hold RIGHT OPTION (⌥) to record,"

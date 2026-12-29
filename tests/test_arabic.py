@@ -66,8 +66,8 @@ class ModelStoreTest(unittest.TestCase):
                 f.write(b"x" * 1000)
 
         store = models.ModelStore(tempfile.mkdtemp(), builtin_path="/app/model", downloader=fake)
-        self.assertTrue(store.ready("small"))
-        self.assertEqual(store.path("small"), "/app/model")
+        self.assertTrue(store.ready("tiny"))
+        self.assertEqual(store.path("tiny"), "/app/model")
         self.assertFalse(store.ready("extensive"))
         done = []
         store.download("extensive", done.append)
@@ -84,7 +84,7 @@ class ModelStoreTest(unittest.TestCase):
         self.assertTrue(ar.endswith("whisper-turbo-arabic-dialects-mlx"))
         self.assertEqual(store.engine("extensive"), "mlx")
         self.assertTrue(store.dialect_prompt("extensive"))
-        self.assertFalse(store.dialect_prompt("small"))
+        self.assertFalse(store.dialect_prompt("tiny"))
 
     def test_extensive_reuses_an_earlier_download(self):
         import tempfile
@@ -107,6 +107,9 @@ class ModelStoreTest(unittest.TestCase):
             with open(path, "w") as f:
                 json.dump({"speech_model": old}, f)
             self.assertEqual(settings.Settings(path)["speech_model"], "extensive")
+        with open(path, "w") as f:
+            json.dump({"speech_model": "small"}, f)     # the old built-in model
+        self.assertEqual(settings.Settings(path)["speech_model"], "tiny")
 
     def test_removes_old_cpu_turbo_download(self):
         import tempfile

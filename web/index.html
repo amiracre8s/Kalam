@@ -396,6 +396,8 @@
         <div class="set"><div class="lbl"><b data-i18n="set.login">Launch app at login</b></div><label class="tog"><input type="checkbox" data-set="launch_at_login"><span></span></label></div>
         <div class="set"><div class="lbl"><b data-i18n="set.bar">Show the Kalam bar at all times</b><span data-i18n="set.bar.d">Keeps the bar at the bottom of the screen, even when you're not dictating.</span></div><label class="tog"><input type="checkbox" data-set="show_bar_always"><span></span></label></div>
         <div class="set"><div class="lbl"><b data-i18n="set.dock">Show app in Dock</b></div><label class="tog"><input type="checkbox" data-set="show_in_dock"><span></span></label></div>
+        <div class="set"><div class="lbl"><b data-i18n="set.clip">Keep transcription on the clipboard</b><span data-i18n="set.clip.d">Off: Kalam types your words without touching what you copied.</span></div><label class="tog"><input type="checkbox" data-set="keep_on_clipboard"><span></span></label></div>
+        <div class="set"><div class="lbl"><b data-i18n="set.learn">Ask to learn corrected words</b><span data-i18n="set.learn.d">On: after you fix a word by hand, Kalam asks “Learn this word?”.</span></div><label class="tog"><input type="checkbox" data-set="show_learn_popup"><span></span></label></div>
       </div>
       <h2 data-i18n="h.sound">Sound</h2>
       <div class="card">
@@ -660,7 +662,7 @@
     else if (m.error && !m.ready) note.innerHTML = `${esc(t('model.failed', { error: m.error }))} <a href="#" id="modelRetry">${t('model.retry')}</a>`;
     else if (m.choice === 'extensive') note.textContent = t('model.extensive');
     else if (m.choice === 'cloud') note.textContent = t('model.cloud');
-    else note.textContent = t('model.small');
+    else note.textContent = t('model.tiny');
     $('cloudRow').hidden = m.choice !== 'cloud';
     $('cloudNote').textContent = S.cloud_error ? t('cloud.error', { error: S.cloud_error })
       : S.cloud_key ? t('cloud.keySet') : t('cloud.noKey');

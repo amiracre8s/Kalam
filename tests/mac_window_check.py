@@ -27,19 +27,19 @@ STATE = {
     "glass": True,
     "history": [{"ts": NOW - 60, "text": "Hello from the history", "words": 4, "secs": 2}],
     "dictionary": ["Kalam"], "snippets": {"my email": "a@b.c"}, "stats": {"words": 4, "wpm": 120, "streak": 1},
-    "settings": {"dictation_language": "auto", "speech_model": "small", "launch_at_login": False,
+    "settings": {"dictation_language": "auto", "speech_model": "tiny", "launch_at_login": False,
                  "show_bar_always": False, "show_in_dock": False, "sounds": True, "mute_while_dictating": False,
                  "pause_media_while_dictating": False, "ui_language": "en"},
     "options": {"dictation_language": [["auto", "Arabic or English (auto)"], ["ar", "Arabic"], ["en", "English"]],
-                "speech_model": [["small", "Fast"], ["extensive", "Extensive"]]},
+                "speech_model": [["tiny", "Fast"], ["extensive", "Extensive"]]},
     "notes": [{"id": "a1", "title": "Weekly sync", "created": NOW - 900, "meeting": True, "duration": 754,
                "recording": False, "preview": "Decisions"},
               {"id": "b2", "title": "Groceries", "created": NOW - 86400, "meeting": False, "duration": 0,
                "recording": False, "preview": "Milk"}],
     "note": NOTE, "goto": None,
-    "model": {"choice": "small", "active": "Whisper small", "ready": True},
+    "model": {"choice": "tiny", "active": "TinyASR", "ready": True},
     "voicetest": {"phrases": [], "results": None, "recording": None, "rec_started": None, "running": None,
-                  "model": "Whisper small", "language": "auto"},
+                  "model": "TinyASR", "language": "auto"},
 }
 
 

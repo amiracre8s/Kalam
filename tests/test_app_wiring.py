@@ -38,7 +38,7 @@ def _install_stubs():
 
     keyboard = mod("pynput.keyboard", Key=types.SimpleNamespace(alt_r="alt_r"), Listener=Listener)
     mod("pynput", keyboard=keyboard)
-    mod("faster_whisper", WhisperModel=object)
+    mod("faster_whisper")
     mod("sounddevice", query_devices=lambda: [], InputStream=None)
 
     class MenuItem:
@@ -298,7 +298,8 @@ class AppWiringTest(unittest.TestCase):
         self.app.core.model = FakeModel()
         self.assertEqual(self.app.core.transcribe_raw(np.zeros(16000, np.float32)), "كيفش")
         self.assertEqual(seen["language"], "ar")
-        self.assertIsNone(seen["initial_prompt"])                 # small model: no dialect primer
+        self.assertEqual(seen["words"], self.app.core.dictionary)
+        self.assertIsNone(seen["initial_prompt"])                 # only Whisper gets the dialect primer
         self.app.core.dialect_prompt = True                       # large model
         self.app.core.transcribe_raw(np.zeros(16000, np.float32))
         self.assertIn("شحالش", seen["initial_prompt"])
@@ -324,11 +325,11 @@ class AppWiringTest(unittest.TestCase):
         self.assertTrue(loaded[-1][0][0].endswith("whisper-large-v3-turbo-mlx"))
         self.assertTrue(loaded[-1][0][1].endswith("whisper-turbo-arabic-dialects-mlx"))
         self.assertEqual(loaded[-1][1:], ("Whisper turbo + Arabic dialects", "mlx"))
-        self.app.handle_message({"type": "saveSettings", "changes": {"speech_model": "small"}}, self.bridge())
+        self.app.handle_message({"type": "saveSettings", "changes": {"speech_model": "tiny"}}, self.bridge())
         for t in threading.enumerate():
             if t.name == "load_model":
                 t.join(2)
-        self.assertEqual(loaded[-1][1], "Whisper small")
+        self.assertEqual(loaded[-1][1:], ("TinyASR", "tiny"))
 
     def test_every_ui_message_is_handled(self):
         """Each action the page can send has a handler (a typo would make a button do nothing)."""

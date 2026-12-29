@@ -13,7 +13,6 @@ import time
 
 import numpy as np
 import sounddevice as sd
-from faster_whisper import WhisperModel
 from pynput import keyboard
 
 import arabic
@@ -61,13 +60,11 @@ if FROZEN:
     APP_DIR = os.path.expanduser(f"~/Library/Application Support/{APP_NAME}")
     _copy_from_original(APP_DIR)
     os.makedirs(APP_DIR, exist_ok=True)
-    MODEL_PATH = os.path.join(sys._MEIPASS, "model")
     RES_DIR = sys._MEIPASS
     # No terminal in the packaged app: send output to a log file.
     sys.stdout = sys.stderr = open(os.path.join(APP_DIR, "dictation.log"), "a", buffering=1)
 else:
     APP_DIR = os.path.dirname(os.path.abspath(__file__))
-    MODEL_PATH = None
     RES_DIR = APP_DIR
 SNIPPETS_FILE = os.path.join(APP_DIR, "snippets.json")
 DICT_FILE     = os.path.join(APP_DIR, "dictionary.txt")
@@ -75,6 +72,7 @@ HISTORY_FILE  = os.path.join(APP_DIR, "history.json")
 SETTINGS_FILE = os.path.join(APP_DIR, "settings.json")
 NOTES_DIR     = os.path.join(APP_DIR, "notes")
 VOICE_TEST_DIR = os.path.join(APP_DIR, "voice_test")
+MODEL_PATH    = os.path.join(RES_DIR, "tinyasr")   # the built-in model
 MODELS_DIR    = os.path.join(APP_DIR, "models")
 WEB_HTML      = os.path.join(RES_DIR, "web", "index.html")
 STRINGS_JS    = os.path.join(RES_DIR, "web", "strings.js")
@@ -83,13 +81,12 @@ STRINGS_JS    = os.path.join(RES_DIR, "web", "strings.js")
 
 SAMPLE_RATE  = 16000
 HOTKEY       = keyboard.Key.alt_r   # fallback outside macOS; on a Mac the key is set in Settings
-MODEL_SIZE   = "small"              # small = much better accuracy than base
 LANGUAGE     = None                 # None = auto-detect (supports 100+ languages)
 MIN_DURATION = 0.3
-COMPUTE_TYPE = "int8"
 KEEP_WARM_EVERY = 30             # seconds between idle touches of the model
 RESTORE_AFTER = 2.0              # seconds before the old clipboard comes back
 AFTER_PASTE = None               # set by the app: start watching for corrections
+KEEP_ON_CLIPBOARD = False        # setting: leave the transcription on the clipboard after pasting
 TYPING_DELAY = 0.03               # transcription already takes longer than the key release
 
 ICON_IDLE         = "🎤"
@@ -198,13 +195,71 @@ def _apply_snippets(text: str, snippets: dict) -> str:
     return text
 
 
+def _clipboard_snapshot(pb):
+    """Every item on the clipboard with every type (text, styled text, images, files),
+    so what she copied comes back exactly, not only as plain text."""
+    saved = []
+    for item in pb.pasteboardItems() or []:
+        parts = []
+        for t in item.types() or []:
+            data = item.dataForType_(t)
+            if data is not None:
+                parts.append((t, data))
+        if parts:
+            saved.append(parts)
+    return saved
+
+
+def _clipboard_put_back(pb, saved):
+    from AppKit import NSPasteboardItem
+    pb.clearContents()
+    items = []
+    for parts in saved:
+        item = NSPasteboardItem.alloc().init()
+        for t, data in parts:
+            item.setData_forType_(data, t)
+        items.append(item)
+    if items:
+        pb.writeObjects_(items)
+
+
+TYPE_CHUNK = 16                  # characters per key event (macOS takes up to 20 UTF-16 units)
+TYPE_GAP = 0.006                 # seconds between key events so slow apps don't drop any
+
+
+def _insert_on_main(text: str):
+    """Type the words straight into the focused field as Unicode key events. The clipboard is
+    never touched, so what she copied before stays there the whole time."""
+    import Quartz
+    src = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
+    chunk = ""
+    chunks = []
+    for ch in text:                                  # never split an emoji (surrogate pair)
+        if len((chunk + ch).encode("utf-16-le")) // 2 > TYPE_CHUNK:
+            chunks.append(chunk)
+            chunk = ""
+        chunk += ch
+    if chunk:
+        chunks.append(chunk)
+    for part in chunks:
+        n = len(part.encode("utf-16-le")) // 2
+        for down in (True, False):
+            ev = Quartz.CGEventCreateKeyboardEvent(src, 0, down)
+            Quartz.CGEventSetFlags(ev, 0)            # Right Option may still read as held
+            Quartz.CGEventKeyboardSetUnicodeString(ev, n, part)
+            Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev)
+        time.sleep(TYPE_GAP)
+    if AFTER_PASTE is not None:
+        AFTER_PASTE(text)
+
+
 def _paste_on_main(text: str):
     """Clipboard + ⌘V, then restore the old clipboard. Must run on the main thread:
     macOS terminates apps that query keyboard/input-source APIs off the main queue."""
     from AppKit import NSPasteboard, NSPasteboardTypeString
     import Quartz
     pb = NSPasteboard.generalPasteboard()
-    old = pb.stringForType_(NSPasteboardTypeString)
+    old = _clipboard_snapshot(pb)
     pb.clearContents()
     pb.setString_forType_(text, NSPasteboardTypeString)
     ours = pb.changeCount()
@@ -215,13 +270,25 @@ def _paste_on_main(text: str):
         Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev)
 
     def restore():
-        # Only if nothing else was copied since. Restoring after 0.6 s raced slow apps: they
-        # read the clipboard after it was put back and pasted the OLD text instead.
-        if old is not None and pb.changeCount() == ours:
-            pb.clearContents()
-            pb.setString_forType_(old, NSPasteboardTypeString)
+        # Only if our text is still there (she didn't copy something new meanwhile). Restoring
+        # after 0.6 s raced slow apps: they pasted the OLD text, hence the 2 s wait.
+        # Compare the text, not only changeCount: other apps and the system can bump the count
+        # without changing what's on the clipboard.
+        # The setting "Keep transcription on the clipboard" (off by default) skips this.
+        now = pb.changeCount()
+        still_ours = now == ours or pb.stringForType_(NSPasteboardTypeString) == text
+        print(f"clipboard: saved {len(old)} item(s), count {ours}->{now}, ours={still_ours}, "
+              f"keep={KEEP_ON_CLIPBOARD}", flush=True)
+        if KEEP_ON_CLIPBOARD or not still_ours:
+            return
+        try:
+            _clipboard_put_back(pb, old)
+        except Exception as e:
+            print(f"clipboard restore failed: {e}", flush=True)
+    # A plain timer thread, then back on the main thread in every run-loop mode: callLater only
+    # fires in the default mode and can be skipped while a menu or window is busy.
     from PyObjCTools import AppHelper
-    AppHelper.callLater(RESTORE_AFTER, restore)
+    threading.Timer(RESTORE_AFTER, lambda: AppHelper.callAfter(restore)).start()
     if AFTER_PASTE is not None:
         AFTER_PASTE(text)
 
@@ -229,7 +296,11 @@ def _paste_on_main(text: str):
 def _type_text(text: str):
     time.sleep(TYPING_DELAY)            # let the hotkey release settle
     from PyObjCTools import AppHelper
-    AppHelper.callAfter(_paste_on_main, text)
+    # Line breaks go through the clipboard: typed as Return they would send a chat message.
+    if KEEP_ON_CLIPBOARD or "\n" in text or "\r" in text:
+        AppHelper.callAfter(_paste_on_main, text)
+    else:
+        AppHelper.callAfter(_insert_on_main, text)
 
 
 # ─── Store (history, dictionary, snippets for the main window) ──────────────
@@ -308,7 +379,7 @@ class DictationCore:
         self.snippets   = _load_snippets()
         self.dictionary = _load_dictionary()
         self.learner    = learn.Learner(APP_DIR, DICT_FILE)
-        self.model_label = models.MODELS["small"][1]
+        self.model_label = models.MODELS["tiny"][1]
         self.dialect_prompt = False                 # only the large model benefits from it
         self.on_level   = lambda rms: None          # live mic level for the pill
         self.on_result  = lambda text, secs: None   # finished dictation
@@ -321,8 +392,8 @@ class DictationCore:
         self.learner.reload()
         self.on_status_change(ICON_IDLE, "Config reloaded ✓")
 
-    def load_model(self, path=None, label=None, engine="cpu", prompt=None):
-        """Load (or swap to) a speech model: faster-whisper on the CPU, or MLX on the Mac's
+    def load_model(self, path=None, label=None, engine="tiny", prompt=None):
+        """Load (or swap to) a speech model: the built-in TinyASR on the processor, or MLX on the Mac's
         graphics chip. Dictation keeps using the old one until the new one is warmed up.
         Returns True on success."""
         self.on_status_change(ICON_LOADING, "Loading model… (first run may take a minute)")
@@ -340,14 +411,15 @@ class DictationCore:
                 model = (mlx_engine.RoutedWhisper(*path, need_arabic=need_arabic)
                          if isinstance(path, (tuple, list)) else mlx_engine.MlxWhisper(path))
             else:
-                model = WhisperModel(path or MODEL_PATH or MODEL_SIZE, device="cpu", compute_type=COMPUTE_TYPE)
+                import tiny_engine
+                model = tiny_engine.TinyWhisper(path or MODEL_PATH)
             # Warm-up: the first transcription is much slower (memory allocation, caches),
             # so pay that cost now instead of on the first dictation.
             warm = (0.01 * np.random.default_rng(0).standard_normal(16000)).astype(np.float32)
             for lang in getattr(model, "LANGUAGES", ("en",)):
                 list(model.transcribe(warm, language=lang, vad_filter=False, **DECODE)[0])
             with self.model_lock:
-                self.model, self.model_label = model, label or models.MODELS["small"][1]
+                self.model, self.model_label = model, label or models.MODELS["tiny"][1]
                 self.dialect_prompt = engine == "mlx" if prompt is None else prompt
             self.on_status_change(ICON_IDLE, "Ready — hold ⌥ Right to dictate")
             return True
@@ -458,9 +530,10 @@ class DictationCore:
         """Speech → text exactly as dictation hears it, before clean-up (also used by the voice test)."""
         with self.model_lock:      # segments is lazy: consume it while holding the lock
             lang = self._language_for(audio)
+            words = learn.prompt_words(self.dictionary)
             segments, _ = self.model.transcribe(
-                audio, language=lang,
-                initial_prompt=arabic.initial_prompt(lang, learn.prompt_words(self.dictionary), self.dialect_prompt),
+                audio, language=lang, words=words,          # TinyASR takes the words, Whisper a prompt
+                initial_prompt=arabic.initial_prompt(lang, words, self.dialect_prompt),
                 vad_filter=True,
                 vad_parameters=dict(min_silence_duration_ms=300),
                 **DECODE,
@@ -640,7 +713,8 @@ if HAS_RUMPS:
             self._cloud_key_set = None
             self.watcher = edits.EditWatcher(self.core.learner, self._ask_to_learn)
             global AFTER_PASTE
-            AFTER_PASTE = self.watcher.watch
+            # Only watch for hand fixes when the "Learn this word?" popup is on (off by default).
+            AFTER_PASTE = lambda t: self.watcher.watch(t) if self.settings["show_learn_popup"] else None
 
             self.hotkey = HotkeyListener(self.core, lambda: self.settings["dictation_key"])
             self._load_chosen_model()
@@ -784,6 +858,8 @@ if HAS_RUMPS:
 
         def _ask_to_learn(self, fixes):
             """You fixed words by hand: ask, one at a time, whether Kalam should learn them."""
+            if not self.settings["show_learn_popup"]:
+                return
             self._to_learn.extend(f for f in fixes if f not in self._to_learn)
             if self._toast is None:
                 self._next_learn()
@@ -993,6 +1069,9 @@ if HAS_RUMPS:
                     macos.set_dock_icon(v)
                 elif k == "show_bar_always" and (v or not startup):
                     self._ensure_pill().set_always(v)
+                elif k == "keep_on_clipboard":
+                    global KEEP_ON_CLIPBOARD
+                    KEEP_ON_CLIPBOARD = bool(v)
                 elif k in ("ui_language", "dictation_key"):
                     self._apply_language()
                 elif k == "speech_model" and not startup:
@@ -1012,7 +1091,7 @@ if HAS_RUMPS:
                 self._start_model_load(choice)
                 return
             if self.core.model is None and not self._model_loading:
-                self._start_model_load("small")
+                self._start_model_load("tiny")
             self.models.download(choice, lambda ok: self._model_downloaded(choice, ok))
 
         def _start_model_load(self, choice):
@@ -1024,11 +1103,11 @@ if HAS_RUMPS:
             try:
                 ok = self.core.load_model(self.models.path(choice), self.models.label(choice),
                                           self.models.engine(choice), self.models.dialect_prompt(choice))
-                if not ok and choice != "small":
+                if not ok and choice != "tiny":
                     ui.on_main(self._show_toast, self._t("toast.mlxFailed"), self._t("toast.mlxFailedBody"),
                                [(self._t("toast.ok"), None)], 15)
                     if self.core.model is None:
-                        self.core.load_model(self.models.path("small"), self.models.label("small"))
+                        self.core.load_model(self.models.path("tiny"), self.models.label("tiny"))
             finally:
                 self._model_loading = None
                 ui.on_main(self._refresh_windows)

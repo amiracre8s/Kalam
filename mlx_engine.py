@@ -43,6 +43,9 @@ def keep_resident(nbytes):
         import mlx.core as mx
         info = mx.device_info() if hasattr(mx, "device_info") else mx.metal.device_info()
         limit = min(int(nbytes), int(info["max_recommended_working_set_size"] * 0.5))
+        # Scratch memory left over from earlier dictations piled up to 2.5 GB on top of the
+        # weights, pushing them past the wired limit and out to swap. Keep that pile small.
+        mx.set_cache_limit(256 * 2**20)
         mx.set_wired_limit(limit)
         return limit
     except Exception as e:

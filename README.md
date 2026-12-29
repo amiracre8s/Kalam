@@ -3,7 +3,7 @@
 **Write less, speak more.** See [KALAM.md](KALAM.md) for the full product description.
 
 
-Private, offline push-to-talk voice-to-text for macOS, in Arabic and English. Hold **Right Option ⌥** or set custom key, speak, release, and the text appears in whatever app you're typing in. Speech recognition runs on your Mac with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (Whisper *small*), so nothing is sent to the internet.
+Private, offline push-to-talk voice-to-text for macOS, in Arabic and English. Hold **Right Option ⌥** or set custom key, speak, release, and the text appears in whatever app you're typing in. Speech recognition runs on your Mac with Telegram's [TinyASR](https://github.com/dkaraush/tinyasr), so nothing is sent to the internet unless you choose the **Cloud** speech model or use a Groq key for meeting notes.
 
 ## Features
 
@@ -15,7 +15,7 @@ Private, offline push-to-talk voice-to-text for macOS, in Arabic and English. Ho
 - **Your words:** names and terms the model should spell your way.
 - **Shortcuts:** say a short trigger to type longer text.
 - **Filler removal:** drops "um", "uh" and similar words.
-- **Languages:** English and Arabic, plus any other language Whisper detects.
+- **Languages:** English and Arabic, including Gulf and Omani Arabic.
 - **Notes:** write notes in the Notes page, or hold Right Option while a note is open to dictate into it. Copy any note as Markdown or export it to a `.md` file.
 - **System settings:** launch at login, show the bar at all times, show the app in the Dock, sounds, mute all audio while dictating, and (experimental) pause Music or Spotify while dictating.
 
@@ -23,12 +23,12 @@ Private, offline push-to-talk voice-to-text for macOS, in Arabic and English. Ho
 
 Requires a Mac with Apple silicon (M1 or newer) and macOS 13 or newer.
 
-1. Download **Kalam.dmg** from https://github.com/amiraceen/Kalam/releases/latest/download/Kalam.dmg, open it and drag **Kalam** into **Applications**.
+1. Download **Kalam.dmg** from https://github.com/amiracre8s/Kalam/releases/latest/download/Kalam.dmg, open it and drag **Kalam** into **Applications**.
 2. Open it. Until the app is notarized, macOS says it can't verify it: go to **System Settings → Privacy & Security** and click **Open Anyway**.
 3. Click **Allow** when it asks for the microphone.
 4. Go to **System Settings → Privacy & Security → Accessibility** and switch **Kalam** on. If it isn't listed, add it with **+**.
 5. Wait for the Kalam icon in the menu bar, then hold **Right Option** and talk.
-6. Optional, for best Arabic: **Settings → Speech model → Extensive** (one-time download).
+6. Arabic and English work right away. Other speech models are in **Settings → Speech model**.
 
 Your history, dictionary, snippets, notes and settings are stored in `~/Library/Application Support/Kalam`.
 
@@ -45,8 +45,8 @@ macOS asks for each of these the first time the feature needs it. You can change
 ## Run from source
 
 ```bash
-bash setup.sh      # creates venv and installs requirements
-bash run.sh        # first run downloads the Whisper small model (~460 MB)
+bash setup.sh      # creates venv, installs requirements and prepares the speech model (needs Rust: https://rustup.rs)
+bash run.sh
 ```
 
 Grant your terminal app **Microphone** and **Accessibility** permission.
@@ -59,7 +59,7 @@ The DMG is ad-hoc signed unless you add a certificate. To ship a build that open
 
 **Publish a release for the website:** Actions → **Build macOS app** → **Run workflow**, type a version such as `v1.1`. After the tests pass, `Kalam.dmg` is attached to a release marked **Latest**, so the download link above always serves the newest app. Never mark a non-app release (for example a video) as Latest.
 
-**Manual build:** `bash build_dmg.sh` on a Mac (needs the Whisper model in your Hugging Face cache, so run from source once first).
+**Manual build:** `bash build_dmg.sh` on a Mac (needs [Rust](https://rustup.rs) the first time, for the built-in speech model).
 
 ## Project layout
 
@@ -76,7 +76,8 @@ The DMG is ad-hoc signed unless you add a certificate. To ship a build that open
 | `menubar/`, `AppIcon.icns`, `icon/` | Menu-bar and app icons |
 | `Dictation.spec` | PyInstaller build definition (produces `Kalam.app`) |
 | `build_dmg.sh` | Builds, signs and packs `dist/Kalam.dmg` |
-| `models.py`, `mlx_engine.py` | Fast and Extensive speech models |
+| `tiny_engine.py`, `tools/build_tinyasr.sh` | The built-in speech model (TinyASR): running it, and building its library |
+| `models.py`, `mlx_engine.py`, `cloud_engine.py` | Choosing a speech model; Extensive and Cloud |
 | `arabic.py`, `i18n.py` | Arabic clean-up and the English/Arabic interface |
 | `tools/` | Speed and Arabic accuracy benchmarks |
 

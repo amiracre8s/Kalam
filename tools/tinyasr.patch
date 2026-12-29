@@ -1,0 +1,91 @@
+--- a/src/file.rs
++++ b/src/file.rs
+@@ -46,6 +46,8 @@
+     pending: alloc::collections::VecDeque<Vec<Word>>, // multi-piece lookahead (~4 pieces) when tinypar is bound
+     ctx_graph: Option<crate::context::ContextGraph>, // context biasing
+     eof: bool,
++    /// Kalam: sum of the log-probabilities of the tokens given out so far, and how many.
++    pub score: (f64, u32),
+ }
+ 
+ impl<'m> Transcription<'m> {
+@@ -61,7 +63,7 @@
+             vad: VadState::new(), vad_in: false, vad_done: 0,
+             lang, beam: beam.max(1), open0: 0, ctx: 0, eou_tried_to: 0, ended: true, last_end: 0.0,
+             para: crate::tinypar::ParaState::new(), pending: alloc::collections::VecDeque::new(),
+-            ctx_graph: None, eof: false,
++            ctx_graph: None, eof: false, score: (0.0, 0),
+         })
+     }
+ 
+@@ -346,6 +348,10 @@
+             };
+             // the left context's own words are dropped
+             let o0 = (self.open0 as i64 * FR) as f64 / SR as f64 - 0.02;
++            for t in tk.iter().filter(|t| t.frame as f64 * 0.04 >= o0) {
++                self.score.0 += t.logp as f64;
++                self.score.1 += 1;
++            }
+             let mut ws: Vec<W> = words(&self.m.asr.pieces, &tk, 0.0).into_iter().filter(|w| w.t >= o0).collect();
+             if let (Some(t), Some(w)) = (heard, ws.last_mut()) {
+                 heard_until(w, t);
+--- a/src/ffi.rs
++++ b/src/ffi.rs
+@@ -532,6 +532,18 @@
+     let (t, d, c) = unsafe { (text(title), text(description), text(caption)) };
+     let sources = [(t, 2.0f32), (c, 1.3f32), (d, 1.0f32)];
+     f.f.set_context(&sources, score);
++}
++
++/// Kalam: bias towards the person's own words, one per line, each as a whole phrase (nothing is filtered out as
++/// `tinyasr_file_set_context` does). `score <= 0` uses the default. NULL/empty clears biasing.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tinyasr_file_set_phrases(f: *mut CFile, lines: *const c_char, score: f32) {
++    // SAFETY: f is null or came from tinyasr_file_new; lines is null or NUL-terminated UTF-8.
++    let Some(f) = (unsafe { f.as_mut() }) else {
++        return;
++    };
++    let phrases: Vec<&str> = unsafe { text(lines) }.lines().filter(|l| !l.trim().is_empty()).collect();
++    f.f.set_context_phrases(&phrases, score);
+ }
+ 
+ /// Append `n` samples (16 kHz mono float) to the file transcription.
+@@ -594,7 +606,19 @@
+     unsafe { f.as_ref() }.map_or(-1.0, |f| f.f.position())
+ }
+ 
++/// Kalam: how sure the model is of what it wrote: the mean log-probability of its tokens (0 = certain), and their
++/// number in `tokens` (may be NULL). 0 tokens: nothing was written.
+ #[unsafe(no_mangle)]
++pub unsafe extern "C" fn tinyasr_file_score(f: *const CFile, tokens: *mut u32) -> f32 {
++    // SAFETY: f is null or came from tinyasr_file_new; tokens is null or writable.
++    let (sum, n) = unsafe { f.as_ref() }.map_or((0.0, 0), |f| f.f.score);
++    if !tokens.is_null() {
++        unsafe { *tokens = n };
++    }
++    if n == 0 { 0.0 } else { (sum / n as f64) as f32 }
++}
++
++#[unsafe(no_mangle)]
+ pub unsafe extern "C" fn tinyasr_file_free(f: *mut CFile) {
+     if !f.is_null() {
+         // SAFETY: f came from tinyasr_file_new.
+--- a/include/tinyasr.h	2026-12-30 00:39:50
++++ b/include/tinyasr.h	2026-12-30 00:39:50
+@@ -160,12 +160,16 @@
+ tinyasr_file *tinyasr_file_new(const tinyasr_models *m, const char *lang, uint32_t beam, char *err, size_t err_len);
+ void tinyasr_file_set_context(tinyasr_file *f, const char *title, const char *description,
+                               const char *caption, float score);
++/* Kalam: the person's own words, one per line, each used as a whole phrase. score <= 0: the default. */
++void tinyasr_file_set_phrases(tinyasr_file *f, const char *lines, float score);
+ void tinyasr_file_push(tinyasr_file *f, const float *pcm, size_t n);
+ void tinyasr_file_finish(tinyasr_file *f);
+ const char *tinyasr_file_lang(const tinyasr_file *f);
+ const char *tinyasr_file_next(tinyasr_file *f);
+ float tinyasr_file_progress(const tinyasr_file *f); /* 0..1 of audio pushed so far; -1 for NULL */
+ float tinyasr_file_position(const tinyasr_file *f); /* decoded position in seconds; -1 for NULL */
++/* Kalam: mean log-probability of the tokens given out so far (0 = certain) and their number (tokens may be NULL). */
++float tinyasr_file_score(const tinyasr_file *f, uint32_t *tokens);
+ void tinyasr_file_free(tinyasr_file *f);
+ 
+ #ifdef __cplusplus

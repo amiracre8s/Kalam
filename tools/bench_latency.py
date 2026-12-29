@@ -1,6 +1,6 @@
 """Time how long transcription takes after the key is released, for different settings.
 
-    python tools/bench_latency.py clip.wav [model_dir_or_size]
+    python tools/bench_latency.py clip.wav [tiny | mlx | faster-whisper model]
 
 Prints the median of several runs per configuration (after one warm-up run).
 """
@@ -12,7 +12,6 @@ import time
 import wave
 
 import numpy as np
-from faster_whisper import WhisperModel
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from speed import DECODE  # noqa: E402
@@ -67,11 +66,18 @@ class _DetectThen:
 
 if __name__ == "__main__":
     audio = load(sys.argv[1])
-    model_id = sys.argv[2] if len(sys.argv) > 2 else "small"
+    model_id = sys.argv[2] if len(sys.argv) > 2 else "tiny"
     if model_id == "mlx":
         bench_mlx(audio)
         sys.exit(0)
     print(f"clip {len(audio) / 16000:.1f}s, model {model_id}, {RUNS} runs each", flush=True)
+    if model_id == "tiny":
+        from tiny_engine import TinyWhisper
+        model = TinyWhisper(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tinyasr"))
+        bench("built in: Language = Arabic or English", model, audio)
+        bench("built in: Language = English", model, audio, language="en")
+        sys.exit(0)
+    from faster_whisper import WhisperModel
     model = WhisperModel(model_id, device="cpu", compute_type="int8")
     before = bench("before: auto language, timestamps", model, audio)
     bench("now: Language = Auto-detect", model, audio, **DECODE)

@@ -18,3 +18,4 @@ voice_test/
 models/
 fixes.json
 declined.json
+tinyasr/
